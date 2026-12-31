@@ -1,4 +1,4 @@
-import { buildIndex, matchText, norm, parseCollector, pickPrint } from './match.js';
+import { addForeign, buildIndex, matchText, norm, parseCollector, pickPrint } from './match.js';
 
 const $ = id => document.getElementById(id);
 const API = 'https://api.scryfall.com';
@@ -36,8 +36,37 @@ const loadLists = once(async () => {
   index = buildIndex(names);
 });
 
-async function getPrints(name) {
-  let url = `/cards/search?unique=prints&order=released&q=${encodeURIComponent(`!"${name}" game:paper`)}`;
+// Translated names are ~2 MB, so they arrive behind the English ones, in small
+// slices that keep the camera smooth.
+const LANG = { fr: 'French', de: 'German', it: 'Italian', es: 'Spanish', pt: 'Portuguese' };
+const loadForeign = once(async () => {
+  await loadLists();
+  const own = navigator.languages.map(l => l.slice(0, 2));
+  const order = Object.keys(LANG).sort((a, b) => own.includes(b) - own.includes(a));
+  for (const l of order) {
+    const r = await fetch(`names/${l}.txt`);
+    if (!r.ok) throw new Error(`names/${l}: HTTP ${r.status}`);
+    const lines = (await r.text()).split('\n');
+    for (let i = 0; i < lines.length; i += 1500) {
+      addForeign(index, lines.slice(i, i + 1500), l);
+      await sleep(0);
+    }
+  }
+});
+
+// Printings that exist in the card's language come first. Cardmarket IDs sit on the
+// English record, so use that one unless the printing is foreign-only (e.g. FBB).
+async function getPrints(name, langs = []) {
+  const [en, local] = await Promise.all([search(name, ''),
+    langs.length ? search(name, ` (${langs.map(l => `lang:${l}`).join(' or ')})`) : []]);
+  const key = p => `${p.set}/${p.collector_number}`;
+  const byKey = new Map(en.map(p => [key(p), p]));
+  const first = new Map(local.map(p => [key(p), byKey.get(key(p)) ?? p]));
+  return { prints: [...first.values(), ...en.filter(p => !first.has(key(p)))], local: first.size };
+}
+
+async function search(name, extra) {
+  let url = `/cards/search?unique=prints&order=released&q=${encodeURIComponent(`!"${name}" game:paper${extra}`)}`;
   const out = [];
   while (url) {
     const page = await scry(url);
@@ -142,9 +171,9 @@ async function rankByLook(card, prints) {
 /* ---------- Identify ---------- */
 // `card` is a canvas cropped to the card, or null when only the name is known.
 // `text` is OCR of a whole photo, used for the set code when there is no crop.
-async function identify(name, card, text) {
-  say(`Found ${name}. Checking the set…`);
-  const [prints, col] = await Promise.all([getPrints(name), card ? readCollector(card) : text ? parseCollector(text, sets) : null]);
+async function identify({ name, printed, langs = [] }, card, text) {
+  say(`Found ${printed ?? name}. Checking the set…`);
+  const [{ prints, local }, col] = await Promise.all([getPrints(name, langs), card ? readCollector(card) : text ? parseCollector(text, sets) : null]);
   if (!prints.length) throw new Error(`No paper printing of ${name} found.`);
   let pick = col && pickPrint(prints, col), sure = 'read';
   let ordered = prints;
@@ -154,13 +183,15 @@ async function identify(name, card, text) {
     // Collector evidence that is not conclusive still narrows the visual match.
     const inSet = prints.filter(p => p.set === col.strongSet);
     const hint = inSet.length ? inSet : prints.filter(p => col.numbers.includes(p.collector_number));
-    const rest = prints.filter(p => !hint.includes(p));
-    const ranked = [...(hint.length ? await rankByLook(card, hint) : []), ...await rankByLook(card, rest)];
+    const inLang = prints.slice(0, local).filter(p => !hint.includes(p));
+    const rest = prints.slice(local).filter(p => !hint.includes(p));
+    const ranked = [];
+    for (const group of [hint, inLang, rest]) ranked.push(...await rankByLook(card, group));
     ordered = ranked.map(r => r.p);
     pick = ordered[0]; sure = 'look';
   }
   if (!pick) { pick = prints[0]; sure = 'none'; }
-  showResult(pick, ordered, sure);
+  showResult(pick, ordered, sure, langs.length ? `${langs.map(l => LANG[l]).join(' or ')}: ${printed}` : '');
 }
 
 /* ---------- Camera ---------- */
@@ -205,6 +236,7 @@ async function startCamera() {
   say('Loading card reader (a few MB the first time)…');
   try { await Promise.all([getOcr(), loadLists()]); }
   catch { if (me === run) { stopCamera(); $('intro').hidden = false; say('Could not load the card reader. Check your connection and start again.'); } return; }
+  loadForeign().catch(() => {}); // English scanning works without it; retried next start
   if (me === run) scanLoop(me);
 }
 function stopCamera() {
@@ -225,7 +257,7 @@ async function scanLoop(me) {
       if (m && m.score >= .78) {
         if (m.score >= .95 || m.name === prevName) {
           $('guide').classList.add('lock');
-          await identify(m.name, card);
+          await identify(m, card);
           return;
         }
         prevName = m.name;
@@ -236,7 +268,7 @@ async function scanLoop(me) {
         if (me !== run) return;
         if (key && key === prevCol) {
           const p = await scry('/cards/' + key);
-          if (p) return showResult(p, await getPrints(p.name), 'read');
+          if (p) return showResult(p, (await getPrints(p.name)).prints, 'read');
         }
         prevCol = key;
       }
@@ -260,7 +292,7 @@ $('photo').onchange = async e => {
   $('intro').hidden = false;
   say('Reading photo…');
   try {
-    await Promise.all([getOcr(), loadLists()]);
+    await Promise.all([getOcr(), loadLists(), loadForeign().catch(() => {})]);
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
     const c = canvasOf(bmp.width * k, bmp.height * k);
@@ -273,7 +305,7 @@ $('photo').onchange = async e => {
       if (m) break;
     }
     if (!m) return say('No card name found. Try a closer, sharper photo or type the name.');
-    await identify(m.name, cropped ? c : null, text);
+    await identify(m, cropped ? c : null, text);
   } catch { say('That photo could not be read. Check your connection or try another.'); }
 };
 
@@ -289,7 +321,7 @@ $('q').oninput = async () => {
     b.onclick = () => {
       stopCamera();
       $('intro').hidden = false;
-      identify(n, null).catch(() => say('Lookup failed. Check your connection and try again.'));
+      identify({ name: n }, null).catch(() => say('Lookup failed. Check your connection and try again.'));
     };
     li.append(b);
     return li;
@@ -308,7 +340,9 @@ const SURE = {
 };
 let shown;
 
-function showResult(pick, prints, sure) {
+function showResult(pick, prints, sure, printed = '') {
+  $('printed').textContent = printed;
+  $('printed').hidden = !printed;
   stopCamera();
   say('');
   $('hits').replaceChildren();

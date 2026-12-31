@@ -1,7 +1,7 @@
 // Pure text-matching helpers: turn noisy OCR output into a card name / printing.
 
 export const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .replace(/æ/gi, 'ae').toLowerCase().replace(/['’`]/g, '')
+  .replace(/æ/gi, 'ae').replace(/œ/gi, 'oe').replace(/ß/g, 'ss').toLowerCase().replace(/['’`]/g, '')
   .replace(/[^a-z0-9]+/g, ' ').trim();
 
 const grams = s => {
@@ -21,18 +21,31 @@ export function lev(a, b) {
   return prev[b.length];
 }
 
+function add({ exact, list, inv }, printed, name, lang) {
+  const key = norm(printed), old = exact.get(key);
+  // The same translated name can exist in several languages; English always wins.
+  if (old?.name === name && lang && old.langs.length && !old.langs.includes(lang)) old.langs.push(lang);
+  if (!key || old) return;
+  const g = grams(key), entry = { key, name, printed, langs: lang ? [lang] : [], n: g.size };
+  exact.set(key, entry);
+  const id = list.push(entry) - 1;
+  for (const x of g) (inv.get(x) ?? inv.set(x, []).get(x)).push(id);
+}
+
 export function buildIndex(names) {
-  const exact = new Map(), list = [], inv = new Map();
-  const add = (key, full) => {
-    if (!key || exact.has(key)) return;
-    exact.set(key, full);
-    const g = grams(key), id = list.push({ key, full, n: g.size }) - 1;
-    for (const x of g) (inv.get(x) ?? inv.set(x, []).get(x)).push(id);
-  };
-  for (const n of names) add(norm(n), n);
+  const idx = { exact: new Map(), list: [], inv: new Map() };
+  for (const n of names) add(idx, n, n);
   // Double-faced and split cards: only one half is printed in the title bar.
-  for (const n of names) if (n.includes(' // ')) for (const f of n.split(' // ')) add(norm(f), n);
-  return { exact, list, inv };
+  for (const n of names) if (n.includes(' // ')) for (const f of n.split(' // ')) add(idx, f, n);
+  return idx;
+}
+
+// `lines` are "printed name<TAB>English name".
+export function addForeign(idx, lines, lang) {
+  for (const l of lines) {
+    const [printed, name] = l.split('\t');
+    if (name) add(idx, printed, name, lang);
+  }
 }
 
 function fuzzy(idx, q) {
@@ -47,7 +60,7 @@ function fuzzy(idx, q) {
   for (const [, id] of top.sort((a, b) => b[0] - a[0]).slice(0, 15)) {
     const c = idx.list[id];
     const r = 1 - lev(q, c.key) / Math.max(q.length, c.key.length);
-    if (!best || r > best.r) best = { r, name: c.full };
+    if (!best || r > best.r) best = { r, entry: c };
   }
   return best;
 }
@@ -58,9 +71,9 @@ export function matchLine(idx, line) {
   const total = words.join('').length;
   if (total < 3) return null;
   let best = null;
-  const seen = (q, r, name) => {
+  const seen = (q, r, { name, printed, langs }) => {
     const score = r * (0.7 + 0.3 * q.replace(/ /g, '').length / total);
-    if (!best || score > best.score) best = { name, score };
+    if (!best || score > best.score) best = { name, printed, langs, score };
   };
   for (let i = 0; i < Math.min(4, words.length); i++)
     for (let j = words.length; j > i; j--) {
@@ -69,7 +82,7 @@ export function matchLine(idx, line) {
       if (idx.exact.has(q)) { seen(q, 1, idx.exact.get(q)); continue; }
       if (q.length < 5 || (words.length - j > 3 && j - i > 5)) continue;
       const f = fuzzy(idx, q);
-      if (f) seen(q, f.r, f.name);
+      if (f) seen(q, f.r, f.entry);
     }
   return best;
 }

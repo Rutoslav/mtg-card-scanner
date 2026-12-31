@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIndex, matchText, parseCollector, pickPrint } from '../site/match.js';
+import { addForeign, buildIndex, matchText, parseCollector, pickPrint } from '../site/match.js';
 const idx = buildIndex(['Lightning Bolt', 'Bolt Bend', 'Lightning Helix', 'Forest', 'Counterspell',
   'Fable of the Mirror-Breaker // Reflection of Kiki-Jiki', "Urza's Saga", 'Sol Ring', 'Opt']);
 const name = t => matchText(idx, t)?.name;
@@ -11,6 +11,16 @@ test('names survive OCR noise', () => {
   assert.equal(name('Fable of the Mirror-Breaker 2 @'), 'Fable of the Mirror-Breaker // Reflection of Kiki-Jiki');
   assert.equal(name('Opt o'), 'Opt');
   assert.equal(name('i Lightning Bol; LR RE a RG'), 'Lightning Bolt');
+});
+test('translated names lead to the English card', () => {
+  const i = buildIndex(['Lightning Bolt', 'Counterspell', 'Forest', 'Delver']);
+  addForeign(i, ['Foudre\tLightning Bolt', 'Contresort\tCounterspell', 'Forest\tDelver'], 'fr');
+  addForeign(i, ['Relampago\tLightning Bolt'], 'es');
+  addForeign(i, ['Relâmpago\tLightning Bolt'], 'pt');
+  const m = matchText(i, '| Contresorl @');
+  assert.deepEqual([m.name, m.printed, m.langs], ['Counterspell', 'Contresort', ['fr']]);
+  assert.deepEqual(matchText(i, 'Relâmpago').langs, ['es', 'pt']);
+  assert.deepEqual([matchText(i, 'Forest').name, matchText(i, 'Forest').langs], ['Forest', []]);
 });
 test('junk is not confidently matched', () => {
   assert.ok((matchText(idx, 'xqz wvk jjr')?.score ?? 0) < 0.6);
