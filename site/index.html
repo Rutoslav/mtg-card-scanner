@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16201d">
+<title>Card scanner</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23e0a458'/><rect x='9' y='5' width='14' height='3' fill='%2316201d'/></svg>">
+<style>
+:root{--bg:#eef1ec;--panel:#fff;--ink:#16201d;--dim:#5a6862;--line:#d3dad4;--accent:#8a5410;--up:#1c7044;--down:#b03a2e;--dark:#16201d;--amber:#e0a458}
+@media(prefers-color-scheme:dark){:root{--bg:#111816;--panel:#1b2522;--ink:#e9eeea;--dim:#9daca5;--line:#2f3d38;--accent:#e0a458;--up:#6fcf97;--down:#f0887c}}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);min-height:100dvh}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.wrap{max-width:520px;margin:auto}
+
+/* Scan */
+#scan{height:100dvh;display:flex;flex-direction:column;background:var(--dark);color:#e9eeea}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#guide{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);aspect-ratio:63/88;border-radius:4.5%/3.2%;border:2px solid #fffc;box-shadow:0 0 0 100vmax #16201db3}
+#guide i{position:absolute;left:4%;right:4%;border:1.5px dashed var(--amber);border-radius:4px}
+#guide i:first-child{top:3%;height:8.5%}
+#guide i:last-child{bottom:2%;height:6.5%;right:48%}
+#guide.lock{border-color:var(--amber);border-width:4px}
+#intro{position:absolute;inset:0;display:grid;place-content:center;gap:14px;padding:28px;text-align:center;background:var(--dark)}
+#intro h1{font-size:1.75rem;line-height:1.15;text-wrap:balance}
+#intro p{color:#b4c1bb;max-width:32ch;margin:auto}
+.primary{background:var(--amber);color:#16201d;font-weight:650;padding:14px 22px;border-radius:10px;min-height:48px}
+#dock{padding:12px 16px calc(12px + env(safe-area-inset-bottom));width:100%}
+#status{min-height:1.5em;text-align:center;font-size:.95rem;margin-bottom:10px}
+.row{display:flex;gap:10px}
+.row input{flex:1;min-width:0;background:#24312d;border:1px solid #52645d;border-radius:10px;padding:11px 14px}
+.row input::placeholder{color:#a5b3ad}
+.ghost{border:1px solid #52645d;border-radius:10px;padding:11px 16px;cursor:pointer;white-space:nowrap}
+#photo:focus-visible+.ghost{outline:3px solid var(--amber)}
+.sr{position:absolute;opacity:0;width:1px;height:1px}
+#hits{list-style:none;padding:0;max-height:38dvh;overflow:auto}
+#hits button{width:100%;text-align:left;padding:12px 4px;border-bottom:1px solid #2f3d38}
+
+/* Result */
+#result{padding:16px 16px calc(92px + env(safe-area-inset-bottom))}
+.card{display:grid;grid-template-columns:38% 1fr;gap:16px;align-items:start}
+.card img{width:100%;aspect-ratio:63/88;border-radius:4.5%/3.2%;display:block;background:var(--line)}
+h2{font-size:1.4rem;line-height:1.15;overflow-wrap:anywhere}
+.set{display:flex;gap:8px;align-items:center;margin-top:10px;font-weight:600;line-height:1.25}
+.set img{width:22px;height:22px;flex:none;border-radius:0;aspect-ratio:auto;background:none}
+@media(prefers-color-scheme:dark){.set img{filter:invert(1)}}
+.dim{color:var(--dim);font-size:.9rem}
+#sure{margin-top:10px;font-size:.9rem;padding-left:10px;border-left:3px solid var(--up)}
+#sure.check{border-color:var(--amber)}
+#price{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:18px}
+.big{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.big b{font-size:2.3rem;line-height:1.1;letter-spacing:-.02em}
+.up{color:var(--up)}.down{color:var(--down)}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{padding:8px 14px;border-radius:8px;border:1px solid var(--line);min-height:40px}
+.tabs [aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.bars{display:grid;grid-template-columns:auto 1fr auto;gap:9px 12px;align-items:center;margin:16px 0 12px;font-variant-numeric:tabular-nums;font-size:.95rem}
+.bars span:nth-child(3n+2){height:8px;border-radius:0 4px 4px 0;background:var(--accent)}
+.bars span:nth-child(3n){text-align:right}
+a{color:var(--accent);font-weight:600}
+h3{font-size:1.05rem;margin:24px 0 10px}
+#prints{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:12px}
+#prints button{text-align:left;font-size:.8rem;line-height:1.25;padding:4px;border-radius:8px;border:2px solid transparent}
+#prints [aria-pressed=true]{border-color:var(--accent)}
+#prints img{width:100%;aspect-ratio:63/88;border-radius:5px;background:var(--line);display:block;margin-bottom:5px}
+#more{margin:14px auto;display:block;color:var(--accent);font-weight:600;padding:12px}
+#next{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+#next button{width:100%;display:block}
+</style>
+</head>
+<body>
+<main id="scan">
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <div id="guide"><i></i><i></i></div>
+    <div id="intro">
+      <h1>Point your camera at a Magic card</h1>
+      <p>See the card, its set and its Cardmarket price. Photos are read on your phone and never uploaded.</p>
+      <button class="primary" id="start">Start camera</button>
+    </div>
+  </div>
+  <div id="dock" class="wrap">
+    <p id="status" role="status"></p>
+    <ul id="hits"></ul>
+    <div class="row">
+      <input id="q" type="search" placeholder="Or type a card name" aria-label="Card name" autocomplete="off" autocorrect="off" enterkeyhint="search">
+      <input class="sr" id="photo" type="file" accept="image/*"><label class="ghost" for="photo">Use photo</label>
+    </div>
+  </div>
+</main>
+<main id="result" class="wrap" hidden>
+  <div class="card">
+    <img id="img" alt="">
+    <div>
+      <h2 id="name" tabindex="-1"></h2>
+      <p class="set"><img id="icon" alt=""><span id="set"></span></p>
+      <p class="dim" id="meta"></p>
+      <p id="sure"></p>
+    </div>
+  </div>
+  <section id="price" aria-live="polite"></section>
+  <h3 id="ph"></h3>
+  <div id="prints"></div>
+  <button id="more" hidden>Show all printings</button>
+  <div id="next"><div class="wrap"><button class="primary">Scan next card</button></div></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
